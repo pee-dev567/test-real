@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Keypad PIN Monitor</title>
+  <!-- โหลดไลบรารี MQTT.js ผ่าน CDN -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: #0f172a;
+      color: #f8fafc;
+      margin: 0;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .container {
+      width: 100%;
+      max-width: 600px;
+    }
+    .card {
+      background: #1e293b;
+      border-radius: 12px;
+      padding: 24px;
+      margin-bottom: 20px;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+      text-align: center;
+    }
+    .status-badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 20px;
+      font-size: 0.85rem;
+      font-weight: bold;
+      margin-bottom: 15px;
+    }
+    .connected { background: #065f46; color: #34d399; }
+    .disconnected { background: #7f1d1d; color: #f87171; }
+    
+    .pin-display {
+      font-family: monospace;
+      font-size: 3.5rem;
+      letter-spacing: 12px;
+      background: #0f172a;
+      padding: 20px;
+      border-radius: 8px;
+      border: 2px solid #334155;
+      color: #38bdf8;
+      margin: 10px 0;
+    }
+    .history-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    button.clear-btn {
+      background: #475569;
+      color: white;
+      border: none;
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    button.clear-btn:hover { background: #64748b; }
+    
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+    }
+    th, td {
+      padding: 12px;
+      border-bottom: 1px solid #334155;
+    }
+    th { color: #94a3b8; font-size: 0.9rem; }
+    .badge-success { color: #34d399; font-weight: bold; }
+    .badge-failed { color: #f87171; font-weight: bold; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <!-- กล่องแสดง PIN ปัจจุบัน -->
+  <div class="card">
+    <div id="conn-status" class="status-badge disconnected">กำลังเชื่อมต่อ MQTT...</div>
+    <div style="color: #94a3b8; font-size: 0.95rem;">รหัส PIN ที่กำลังกดขณะนี้</div>
+    <div id="current-pin" class="pin-display">-----</div>
+  </div>
+
+  <!-- กล่องตารางประวัติ -->
+  <div class="card" style="text-align: left;">
+    <div class="history-header">
+      <h3 style="margin: 0;">ประวัติการกดรหัส</h3>
+      <button class="clear-btn" onclick="clearHistory()">ล้างประวัติ</button>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>วัน - เวลา</th>
+          <th>รหัสที่กรอก</th>
+          <th>สถานะ</th>
+        </tr>
+      </thead>
+      <tbody id="history-body">
+        <!-- ข้อมูลประวัติจะถูกเพิ่มตรงนี้ -->
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  // ==========================================
+  // 1. ตั้งค่า MQTT WebSocket ของคุณตรงนี้
+  // ==========================================
+  const MQTT_CONFIG = {
+    host: "ใส่_Host_ของคุณ",         // เช่น broker.hivemq.com หรือ xxxxx.s1.eu.hivemq.cloud
+    port: 8884,                     // พอร์ต WebSocket (เช่น 8083 สำหรับ ws หรือ 8884 / 8084 สำหรับ wss)
+    protocol: "wss",                // ใช้ "wss" ถ้าเว็บเป็น HTTPS หรือใช้ HiveMQ Cloud, ใช้ "ws" ถ้าเป็น HTTP ทั่วไป
+    path: "/mqtt",                  // ปกติคือ "/mqtt" (บางเจ้าเช่น HiveMQ public ใช้ "/mqtt" หรือ "")
+    username: "ใส่_Username_ของคุณ",
+    password: "ใส่_Password_ของคุณ"
+  };
+
+  const TOPIC_CURRENT = "door/keypad/current";
+  const TOPIC_HISTORY = "door/keypad/history";
+
+  // ==========================================
+  // 2. เชื่อมต่อ MQTT
+  // ==========================================
+  const brokerUrl = `${MQTT_CONFIG.protocol}://${MQTT_CONFIG.host}:${MQTT_CONFIG.port}${MQTT_CONFIG.path}`;
+  const client = mqtt.connect(brokerUrl, {
+    username: MQTT_CONFIG.username,
+    password: MQTT_CONFIG.password,
+    clientId: "web_monitor_" + Math.random().toString(16).substr(2, 6),
+    reconnectPeriod: 3000
+  });
+
+  const statusEl = document.getElementById("conn-status");
+  const pinEl = document.getElementById("current-pin");
+  const historyBody = document.getElementById("history-body");
+
+  // โหลดประวัติเก่าจาก LocalStorage มาแสดงตอนเปิดเว็บ
+  let historyList = JSON.parse(localStorage.getItem("keypad_history") || "[]");
+  renderHistory();
+
+  client.on("connect", () => {
+    statusEl.textContent = "เชื่อมต่อ MQTT สำเร็จ";
+    statusEl.className = "status-badge connected";
+    client.subscribe([TOPIC_CURRENT, TOPIC_HISTORY]);
+  });
+
+  client.on("close", () => {
+    statusEl.textContent = "ขาดการเชื่อมต่อ (กำลังลองใหม่...)";
+    statusEl.className = "status-badge disconnected";
+  });
+
+  client.on("error", (err) => {
+    console.error("MQTT Error:", err);
+    statusEl.textContent = "เชื่อมต่อผิดพลาด (เช็ก Port / SSL)";
+    statusEl.className = "status-badge disconnected";
+  });
+
+  // รับข้อความจาก Pico W
+  client.on("message", (topic, message) => {
+    const payload = message.toString();
+
+    if (topic === TOPIC_CURRENT) {
+      pinEl.textContent = payload;
+    } 
+    else if (topic === TOPIC_HISTORY) {
+      try {
+        const data = JSON.parse(payload);
+        const now = new Date().toLocaleString("th-TH");
+        
+        historyList.unshift({
+          time: now,
+          pin: data.pin,
+          status: data.status
+        });
+
+        // เก็บสูงสุด 50 รายการล่าสุด
+        if (historyList.length > 50) historyList.pop();
+        
+        localStorage.setItem("keypad_history", JSON.stringify(historyList));
+        renderHistory();
+      } catch (e) {
+        console.error("JSON Parse Error:", e);
+      }
+    }
+  });
+
+  function renderHistory() {
+    historyBody.innerHTML = "";
+    if (historyList.length === 0) {
+      historyBody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:#64748b;">ยังไม่มีประวัติการกดรหัส</td></tr>`;
+      return;
+    }
+
+    historyList.forEach(item => {
+      const statusClass = item.status === "SUCCESS" ? "badge-success" : "badge-failed";
+      const statusText = item.status === "SUCCESS" ? "สำเร็จ (SUCCESS)" : "ผิดพลาด (FAILED)";
+      
+      const row = `
+        <tr>
+          <td>${item.time}</td>
+          <td style="font-family: monospace; font-size: 1.1rem;">${item.pin}</td>
+          <td class="${statusClass}">${statusText}</td>
+        </tr>
+      `;
+      historyBody.innerHTML += row;
+    });
+  }
+
+  function clearHistory() {
+    if (confirm("ต้องการล้างประวัติทั้งหมดใช่หรือไม่?")) {
+      historyList = [];
+      localStorage.removeItem("keypad_history");
+      renderHistory();
+    }
+  }
+</script>
+
+</body>
+</html>
