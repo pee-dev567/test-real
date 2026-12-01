@@ -96,13 +96,13 @@
 
 <script>
   // ==========================================
-  // 1. ตั้งค่าสำหรับ GitHub Pages (ต้องใช้ wss เท่านั้น)
+  // 1. ตั้งค่า MQTT WebSocket สำหรับ GitHub Pages
   // ==========================================
   const MQTT_CONFIG = {
     host: "172.16.14.134",         // เช่น xxxxx.s1.eu.hivemq.cloud
-    port: 8884,                     // HiveMQ Cloud ใช้ 8884 / EMQX ใช้ 8084
+    port: 8884,                     // พอร์ต WebSocket SSL (HiveMQ = 8884 / EMQX = 8084)
     protocol: "wss",                // GitHub Pages บังคับใช้ "wss" เท่านั้น
-    path: "/mqtt",                  // ปกติคือ "/mqtt"
+    path: "/mqtt",                  // ค่ามาตรฐานคือ "/mqtt"
     username: "user3114",
     password: "vWy(7RT+"
   };
@@ -111,7 +111,7 @@
   const TOPIC_HISTORY = "door/keypad/history";
 
   // ==========================================
-  // 2. เชื่อมต่อ MQTT
+  // 2. เชื่อมต่อ MQTT และรับข้อมูล
   // ==========================================
   const brokerUrl = `${MQTT_CONFIG.protocol}://${MQTT_CONFIG.host}:${MQTT_CONFIG.port}${MQTT_CONFIG.path}`;
   const client = mqtt.connect(brokerUrl, {
